@@ -5,11 +5,11 @@
 	<name>NextInject</name>
 	<summary>Systemweite Dateimarker und Public-Share-Aktionen</summary>
 	<description><![CDATA[
-		NextInject markiert Dateien und Freigaben anhand definierter Namensmuster
-		mit typisierten Badges und Public-Share-Aktionen. Administratoren pflegen
-		die Regeln zentral, ohne freies HTML oder Theme-Hardcoding.
+		NextInject markiert Dateien anhand von Namensmustern oder Nextcloud-Schlagwörtern.
+		Namensregeln können zudem Aktionen in öffentlichen Freigaben anzeigen.
+		Administratoren pflegen die Regeln zentral.
 	]]></description>
-	<version>2.1.8</version>
+	<version>2.1.9</version>
 	<licence>agpl</licence>
 	<author mail="git@yxanu.com" homepage="https://tobiassauer.com">Tobias Sauer</author>
 	<namespace>NextInject</namespace>

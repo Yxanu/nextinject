@@ -19,24 +19,6 @@
 					</template>
 					Regel hinzufügen
 				</NcButton>
-				<NcButton :disabled="busy" @click="resetDefaults">
-					<template #icon>
-						<NcIconSvgWrapper :path="mdiRestore" />
-					</template>
-					Defaults laden
-				</NcButton>
-				<NcButton :disabled="busy" @click="exportConfiguration">
-					<template #icon>
-						<NcIconSvgWrapper :path="mdiDownload" />
-					</template>
-					Export
-				</NcButton>
-				<NcButton :disabled="busy" @click="triggerImport">
-					<template #icon>
-						<NcIconSvgWrapper :path="mdiUpload" />
-					</template>
-					Import
-				</NcButton>
 				<input
 					ref="importInput"
 					class="hidden-visually"
@@ -70,183 +52,134 @@
 				</div>
 			</NcNoteCard>
 
-			<div class="nextinject-status-grid" aria-label="NextInject Status">
-				<div class="nextinject-status-item">
-					<span>Total</span>
-					<strong>{{ liveStats.total }}</strong>
-				</div>
-				<div class="nextinject-status-item">
-					<span>Aktiv</span>
-					<strong>{{ liveStats.active }}</strong>
-				</div>
-				<div class="nextinject-status-item">
-					<span>Zuletzt geändert</span>
-					<strong>{{ formattedLastModified }}</strong>
-				</div>
-				<div class="nextinject-status-item">
-					<span>Migration</span>
-					<strong>{{ migrationLabel }}</strong>
-				</div>
-			</div>
-		</NcSettingsSection>
-
-		<NcSettingsSection
-			name="Preset-Galerie"
-			description="Vordefinierte Marker als Ausgangspunkt für neue Regeln.">
-			<div class="nextinject-preset-list">
-				<button
-					v-for="preset in presetList"
-					:key="preset.key"
-					class="nextinject-preset"
-					type="button"
-					@click="addPresetRule(preset.key)">
-					<span :class="['nextinject-badge', preset.className]">
-						<span class="nextinject-badge__icon">{{ preset.icon }}</span>
-						<span>{{ preset.label }}</span>
-					</span>
-					<span>{{ preset.description }}</span>
-				</button>
-			</div>
+			<p class="nextinject-overview" aria-live="polite">
+				{{ liveStats.active }} von {{ liveStats.total }} Regeln aktiv
+				<span aria-hidden="true">·</span> Letzte Änderung {{ formattedLastModified }}
+				<strong v-if="isDirty">Ungespeicherte Änderungen</strong>
+			</p>
 		</NcSettingsSection>
 
 		<NcSettingsSection
 			name="Regeln"
-			description="Regeln werden nach Priorität ausgewertet. Höhere Priorität gewinnt.">
-			<NcEmptyContent
-				v-if="state.rules.length === 0"
-				name="Keine Regeln"
-				description="Lege eine Regel an oder lade die Standardregeln." />
-
-			<div v-else class="nextinject-rule-list">
-				<article
-					v-for="(rule, index) in state.rules"
-					:key="rule.id"
-					class="nextinject-rule-card">
-					<header class="nextinject-rule-card__header">
-						<div class="nextinject-rule-card__title">
+			description="Pro Datei erscheint ein Badge. Treffen mehrere Regeln zu, entscheidet die höhere Priorität.">
+			<NcEmptyContent v-if="state.rules.length === 0" name="Keine Regeln"
+				description="Lege eine Regel an oder nutze eine Badge-Vorlage." />
+			<section v-for="group in ruleGroups" :key="group.type" class="nextinject-rule-group">
+				<h3>{{ group.label }} <span>{{ group.rules.length }}</span></h3>
+				<p>{{ group.description }}</p>
+				<div class="nextinject-rule-list">
+					<details v-for="rule in group.rules" :id="'nextinject-rule-' + rule.id" :key="rule.id"
+						class="nextinject-rule-card">
+						<summary class="nextinject-rule-card__header">
+							<span class="nextinject-rule-card__name">{{ rule.label || 'Neue Regel' }}</span>
 							<span :class="['nextinject-badge', getPreset(rule.badgePreset).className]">
-								<span class="nextinject-badge__icon">{{ getPreset(rule.badgePreset).icon }}</span>
-								<span>{{ rule.label || getPreset(rule.badgePreset).label }}</span>
+								<span class="nextinject-badge__icon" aria-hidden="true">{{ getPreset(rule.badgePreset).icon }}</span>
+								{{ getPreset(rule.badgePreset).text }}
 							</span>
-							<p>{{ rule.description || getPreset(rule.badgePreset).description }}</p>
+							<span class="nextinject-rule-card__match">{{ rule.matcher.value || 'Suchwert fehlt' }}</span>
+							<span class="nextinject-rule-card__status" :data-active="rule.enabled">{{ rule.enabled ? 'Aktiv' : 'Inaktiv' }}</span>
+							<span class="nextinject-rule-card__priority">Prio {{ rule.priority }}</span>
+						</summary>
+						<div class="nextinject-rule-card__body">
+							<div class="nextinject-form-grid">
+								<label>Regelname<input v-model="rule.label" type="text" maxlength="100"></label>
+								<label>Auslöser
+									<select :value="rule.matcher.type" @change="setMatcherType(rule, $event.target.value)">
+										<option value="tag">Schlagwort</option>
+										<option value="substring">Dateiname enthält</option>
+									</select>
+								</label>
+								<label>{{ rule.matcher.type === 'tag' ? 'Schlagwortname' : 'Text im Dateinamen' }}
+									<input v-model="rule.matcher.value" type="text"
+										:placeholder="rule.matcher.type === 'tag' ? 'Angebot' : '_AN'">
+								</label>
+								<label>Badge-Vorlage
+									<select :value="rule.badgePreset" @change="setPreset(rule, getPreset($event.target.value))">
+										<option v-for="preset in presetList" :key="preset.key" :value="preset.key">{{ preset.label }}</option>
+									</select>
+								</label>
+								<label>Priorität<input v-model.number="rule.priority" type="number" min="0" max="999"></label>
+								<label class="nextinject-form-grid__wide">Beschreibung
+									<input v-model="rule.description" type="text" maxlength="180">
+								</label>
+							</div>
+							<div class="nextinject-inline-options">
+								<NcCheckboxRadioSwitch v-model="rule.enabled" type="switch">Aktiv</NcCheckboxRadioSwitch>
+								<NcCheckboxRadioSwitch v-model="rule.matcher.caseSensitive">Groß- und Kleinschreibung beachten</NcCheckboxRadioSwitch>
+								<NcCheckboxRadioSwitch :model-value="rule.surfaces.includes('files')"
+									@update:model-value="toggleSurface(rule, 'files', $event)">Interne Dateiliste</NcCheckboxRadioSwitch>
+								<NcCheckboxRadioSwitch :model-value="rule.surfaces.includes('public')"
+									@update:model-value="toggleSurface(rule, 'public', $event)">Öffentliche Freigabe</NcCheckboxRadioSwitch>
+							</div>
+							<div v-if="rule.matcher.type !== 'tag'" class="nextinject-header-action">
+								<NcCheckboxRadioSwitch :model-value="Boolean(rule.headerAction)" type="switch"
+									@update:model-value="toggleHeaderAction(rule, $event)">Aktion in der öffentlichen Freigabe</NcCheckboxRadioSwitch>
+								<div v-if="rule.headerAction" class="nextinject-form-grid">
+									<label>Button-Text<input v-model="rule.headerAction.label" type="text"></label>
+									<label>URL<input v-model="rule.headerAction.url" type="text" inputmode="url"
+										placeholder="https://example.com/confirm?file={fileName}"></label>
+									<label>Darstellung
+										<select v-model="rule.headerAction.variant">
+											<option v-for="variant in variantOptions" :key="variant.key" :value="variant.key">{{ variant.label }}</option>
+										</select>
+									</label>
+								</div>
+							</div>
+							<div class="nextinject-rule-card__actions">
+								<NcButton variant="tertiary" @click="removeRule(rule.id)">
+									<template #icon><NcIconSvgWrapper :path="mdiTrashCanOutline" /></template>
+									Regel löschen
+								</NcButton>
+							</div>
 						</div>
-						<div class="nextinject-rule-card__actions">
-							<NcCheckboxRadioSwitch
-								v-model="rule.enabled"
-								type="switch">
-								Aktiv
-							</NcCheckboxRadioSwitch>
-							<NcButton
-								variant="error"
-								@click="removeRule(index)">
-								<template #icon>
-									<NcIconSvgWrapper :path="mdiTrashCanOutline" />
-								</template>
-								Löschen
-							</NcButton>
-						</div>
-					</header>
-
-					<div class="nextinject-form-grid">
-						<NcInputField
-							v-model="rule.label"
-							label="Label"
-							label-outside />
-						<NcInputField
-							v-model="rule.matcher.value"
-							label="Matcher"
-							label-outside
-							placeholder="_AN" />
-						<NcSelect
-							:model-value="getPreset(rule.badgePreset)"
-							:options="presetList"
-							input-label="Badge-Preset"
-							label="label"
-							:clearable="false"
-							:searchable="false"
-							@update:model-value="setPreset(rule, $event)" />
-						<NcInputField
-							v-model="rule.priority"
-							label="Priorität"
-							label-outside
-							type="number"
-							min="0"
-							max="999" />
-						<NcInputField
-							v-model="rule.description"
-							class="nextinject-form-grid__wide"
-							label="Beschreibung"
-							label-outside />
-					</div>
-
-					<div class="nextinject-inline-options">
-						<NcCheckboxRadioSwitch v-model="rule.matcher.caseSensitive">
-							Case-sensitive Match
-						</NcCheckboxRadioSwitch>
-						<NcCheckboxRadioSwitch
-							:model-value="rule.surfaces.includes('files')"
-							@update:model-value="toggleSurface(rule, 'files', $event)">
-							Files
-						</NcCheckboxRadioSwitch>
-						<NcCheckboxRadioSwitch
-							:model-value="rule.surfaces.includes('public')"
-							@update:model-value="toggleSurface(rule, 'public', $event)">
-							Public
-						</NcCheckboxRadioSwitch>
-					</div>
-
-					<div class="nextinject-header-action">
-						<NcCheckboxRadioSwitch
-							:model-value="Boolean(rule.headerAction)"
-							type="switch"
-							@update:model-value="toggleHeaderAction(rule, $event)">
-							Header-Aktion im Public Share
-						</NcCheckboxRadioSwitch>
-
-						<div
-							v-if="rule.headerAction"
-							class="nextinject-form-grid nextinject-header-action__fields">
-							<NcInputField
-								v-model="rule.headerAction.label"
-								label="Button-Label"
-								label-outside />
-							<NcInputField
-								v-model="rule.headerAction.url"
-								label="URL"
-								label-outside
-								type="url"
-								placeholder="https://example.com/confirm?file={fileName}" />
-							<NcSelect
-								:model-value="getVariant(rule.headerAction.variant)"
-								:options="variantOptions"
-								input-label="Variante"
-								label="label"
-								:clearable="false"
-								:searchable="false"
-								@update:model-value="setVariant(rule, $event)" />
-						</div>
-					</div>
-				</article>
-			</div>
+					</details>
+				</div>
+			</section>
 		</NcSettingsSection>
 
-		<NcSettingsSection
-			name="Laufzeit"
-			description="Diese Werte steuern die Runtime-Injection in Files und Public Shares.">
-			<div class="nextinject-form-grid nextinject-form-grid--runtime">
-				<NcInputField
-					v-model="state.settings.injectionDelay"
-					label="Injection Delay (ms)"
-					label-outside
-					type="number"
-					min="0"
-					max="5000" />
-				<NcCheckboxRadioSwitch
-					v-model="state.settings.debugMode"
-					type="switch">
-					Debug-Ausgabe aktivieren
-				</NcCheckboxRadioSwitch>
-			</div>
+		<NcSettingsSection name="Vorlagen und Werkzeuge">
+			<details class="nextinject-tools">
+				<summary>Badge-Vorlagen</summary>
+				<div class="nextinject-preset-list">
+					<button v-for="preset in presetList" :key="preset.key" class="nextinject-preset"
+						type="button" @click="addPresetRule(preset.key)">
+						<span :class="['nextinject-badge', preset.className]">
+							<span class="nextinject-badge__icon" aria-hidden="true">{{ preset.icon }}</span>
+							{{ preset.label }}
+						</span>
+						<span>{{ preset.description }}</span>
+					</button>
+				</div>
+			</details>
+			<details class="nextinject-tools">
+				<summary>Konfiguration und Laufzeit</summary>
+				<div class="nextinject-toolbar">
+				<NcButton :disabled="busy" @click="resetDefaults">
+					<template #icon>
+						<NcIconSvgWrapper :path="mdiRestore" />
+					</template>
+					Standardregeln laden
+				</NcButton>
+				<NcButton :disabled="busy" @click="exportConfiguration">
+					<template #icon>
+						<NcIconSvgWrapper :path="mdiDownload" />
+					</template>
+					Export
+				</NcButton>
+				<NcButton :disabled="busy" @click="triggerImport">
+					<template #icon>
+						<NcIconSvgWrapper :path="mdiUpload" />
+					</template>
+					Import
+				</NcButton>
+				</div>
+				<div class="nextinject-form-grid">
+					<label>Verzögerung für die Anzeige (ms)
+						<input v-model.number="state.settings.injectionDelay" type="number" min="0" max="5000">
+					</label>
+					<NcCheckboxRadioSwitch v-model="state.settings.debugMode" type="switch">Debug-Ausgabe aktivieren</NcCheckboxRadioSwitch>
+				</div>
+			</details>
 		</NcSettingsSection>
 
 		<NcDialog
@@ -259,7 +192,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref } from 'vue'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import {
@@ -275,9 +208,7 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
-import NcInputField from '@nextcloud/vue/components/NcInputField'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
-import NcSelect from '@nextcloud/vue/components/NcSelect'
 import NcSettingsSection from '@nextcloud/vue/components/NcSettingsSection'
 
 const props = defineProps({
@@ -297,9 +228,9 @@ const matcherDefaults = {
 }
 
 const variantOptions = [
-	{ key: 'primary', label: 'Primary' },
-	{ key: 'secondary', label: 'Secondary' },
-	{ key: 'warning', label: 'Warning' },
+	{ key: 'primary', label: 'Primär' },
+	{ key: 'secondary', label: 'Sekundär' },
+	{ key: 'warning', label: 'Warnung' },
 ]
 
 const api = {
@@ -366,24 +297,30 @@ const formattedLastModified = computed(() => {
 	}).format(date)
 })
 
-const migrationLabel = computed(() => state.meta.migratedFrom || 'Keine')
+const ruleGroups = computed(() => [
+	{ type: 'tag', label: 'Schlagwort-Regeln', description: 'Verwende „Schlagworte verwalten“ an einer Datei, um das passende Badge zu setzen.' },
+	{ type: 'substring', label: 'Dateinamen-Regeln', description: 'Erkennen Namensmuster wie _AN, auch bei älteren Ablagen.' },
+].map((group) => ({
+	...group,
+	rules: state.rules.filter((rule) => rule.matcher.type === group.type).sort((a, b) => b.priority - a.priority),
+})).filter((group) => group.rules.length > 0))
 
 const validationErrors = computed(() => {
 	const errors = []
 	state.rules.forEach((rule, index) => {
 		const label = rule.label || `Regel ${index + 1}`
 		if (!String(rule.matcher?.value || '').trim()) {
-			errors.push(`${label}: Matcher fehlt.`)
+			errors.push(`${label}: Suchwert fehlt.`)
 		}
 		if (!Array.isArray(rule.surfaces) || rule.surfaces.length === 0) {
-			errors.push(`${label}: mindestens eine Oberfläche wählen.`)
+			errors.push(`${label}: mindestens einen Anzeigebereich wählen.`)
 		}
 		if (rule.headerAction) {
 			if (!String(rule.headerAction.label || '').trim()) {
-				errors.push(`${label}: Button-Label fehlt.`)
+				errors.push(`${label}: Button-Text fehlt.`)
 			}
 			if (!isAllowedActionUrl(rule.headerAction.url)) {
-				errors.push(`${label}: Header-Action-URL ist ungültig.`)
+				errors.push(`${label}: URL der Aktion ist ungültig.`)
 			}
 		}
 	})
@@ -440,15 +377,22 @@ function setPreset(rule, preset) {
 	}
 }
 
-function getVariant(key) {
-	return variantOptions.find((variant) => variant.key === key) || variantOptions[1]
+function setMatcherType(rule, type) {
+	rule.matcher.type = type
+	if (type === 'tag') rule.headerAction = null
+	nextTick(() => focusRule(rule))
 }
 
-function setVariant(rule, variant) {
-	if (!rule.headerAction) {
-		return
-	}
-	rule.headerAction.variant = variant?.key || 'secondary'
+function focusRule(rule) {
+	const card = document.getElementById('nextinject-rule-' + rule.id)
+	if (!card) return
+	card.open = true
+	card.querySelector('summary')?.focus()
+}
+
+function insertRule(rule) {
+	state.rules.unshift(rule)
+	nextTick(() => focusRule(rule))
 }
 
 function createRuleFromPreset(presetKey) {
@@ -471,7 +415,7 @@ function createRuleFromPreset(presetKey) {
 }
 
 function addRule() {
-	state.rules.unshift({
+	insertRule({
 		id: `rule-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
 		enabled: true,
 		label: 'Neue Regel',
@@ -485,11 +429,11 @@ function addRule() {
 }
 
 function addPresetRule(presetKey) {
-	state.rules.unshift(createRuleFromPreset(presetKey))
+	insertRule(createRuleFromPreset(presetKey))
 }
 
-async function removeRule(index) {
-	const rule = state.rules[index]
+async function removeRule(id) {
+	const rule = state.rules.find((item) => item.id === id)
 	const confirmed = await askConfirmation({
 		name: 'Regel löschen',
 		text: `Die Regel "${rule?.label || 'ohne Label'}" wird aus der aktuellen Konfiguration entfernt.`,
@@ -499,7 +443,7 @@ async function removeRule(index) {
 	if (!confirmed) {
 		return
 	}
-	state.rules.splice(index, 1)
+	state.rules = state.rules.filter((item) => item.id !== id)
 	setMessage('Regel entfernt. Speichern übernimmt die Änderung.', 'info')
 }
 
@@ -543,9 +487,9 @@ async function saveState() {
 
 async function resetDefaults() {
 	const confirmed = await askConfirmation({
-		name: 'Defaults laden',
+		name: 'Standardregeln laden',
 		text: 'Die gespeicherte NextInject-Konfiguration wird durch die Standardregeln ersetzt.',
-		confirmLabel: 'Defaults laden',
+		confirmLabel: 'Standardregeln laden',
 		variant: 'warning',
 	})
 	if (!confirmed) {
@@ -556,8 +500,8 @@ async function resetDefaults() {
 		const response = await axios.post(api.adminReset)
 		applyState(response.data.state)
 		persistedSnapshot.value = snapshotState()
-		setMessage('Defaults geladen.', 'success')
-	}, 'Defaults konnten nicht geladen werden.')
+		setMessage('Standardregeln geladen.', 'success')
+	}, 'Standardregeln konnten nicht geladen werden.')
 }
 
 function triggerImport() {

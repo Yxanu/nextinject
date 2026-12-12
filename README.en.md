@@ -2,17 +2,18 @@
 
 [Deutsche Version](README.md)
 
-NextInject is a small system-wide Nextcloud app for NC31 through NC35. It marks files and public shares based on configured filename patterns and can add matching public-share header actions.
+NextInject is a small system-wide Nextcloud app for NC31 through NC35. It shows file badges based on filename patterns or Nextcloud tags. Filename rules can also add actions to public shares.
 
 Configuration is admin-only, system-wide, and does not allow arbitrary HTML. Rules are managed centrally in the Nextcloud administration area.
 
 ## Features
 
 - substring-based rules for file names, share titles, and public-share context
+- badges for native Nextcloud tags
 - badge presets for `_AN`, `_RE`, `_LI`, and additional markers
 - optional public-share header actions, for example `Confirm offer`
 - JSON import and export for rule configuration
-- dedicated admin page at `Settings -> Administration -> NextInject`
+- expandable tag and filename rules at `Settings -> Administration -> NextInject`
 - legacy migration from `nextinject.admin_targets`, `elementinjector.admin_targets`, and old user settings
 - theme compatibility for existing public-share styles such as `cta_AN`, `AN_open`, and `gimmick_active`
 
@@ -26,7 +27,7 @@ Configuration is admin-only, system-wide, and does not allow arbitrary HTML. Rul
 
 ## Installation
 
-1. Copy the repository to `apps/nextinject`.
+1. Extract the installation package from the [latest GitHub release](https://github.com/Yxanu/nextinject/releases/latest) into your Nextcloud apps directory.
 2. Set ownership and permissions for the web server.
 3. Enable or upgrade the app:
 
@@ -56,7 +57,7 @@ Supported placeholders in `headerAction.url`:
 - `{contextLabel}`
 - `{fileName}`
 
-Example rule:
+Filename rule with an optional action:
 
 ```json
 {
@@ -80,6 +81,24 @@ Example rule:
   "priority": 300
 }
 ```
+
+Tag rule for a badge:
+
+```json
+{
+  "id": "review-tag",
+  "enabled": true,
+  "label": "Needs review",
+  "matcher": { "type": "tag", "value": "Needs review", "caseSensitive": true },
+  "surfaces": ["files", "public"],
+  "badgePreset": "hinweis",
+  "priority": 150
+}
+```
+
+Create the tag in Nextcloud and assign it to the file. The rule compares the full tag name. The matching rule with the highest priority selects the badge for each file. Public-share actions still use filename rules.
+
+NextInject reads tags for the open file list over WebDAV. In a public share, a tag badge appears when Nextcloud includes the tag for that file in the share's WebDAV response. Filename rules continue to work when tag data is unavailable. Reload the file list to refresh the badges after changing tags.
 
 ## API
 
@@ -159,7 +178,7 @@ The dependency-free generator writes `dist/site/`, including `site-manifest.json
 ### App development
 
 ```bash
-npm install
+npm ci --legacy-peer-deps
 npm run build
 npm run lint
 npm test
@@ -192,9 +211,9 @@ Without `PLAYWRIGHT_CHANNEL`, Playwright uses Chromium. Optionally set `NEXTINJE
 - Verify the share title, folder path, or file name contains the marker.
 - For theme styles, check whether `cta_AN`, `AN_open`, and `gimmick_active` are expected.
 
-### Updating to 2.1.8 and browser caching
+### App upgrades and browser caching
 
-After replacing app files, run `php occ upgrade` as the web-server user and confirm `2.1.8` with `php occ config:app:get nextinject installed_version`. Nextcloud 35 derives the JavaScript version hash from installed app versions; replacing files or changing only `max-version` does not reliably refresh that cache key. Fresh share HTML must reference `injector.js?v=…` with a changed hash. Already open tabs need a page reload. No cloud-specific script-loading override is required.
+After replacing app files, run `php occ upgrade` as the web-server user and check the installed app version with `php occ config:app:get nextinject installed_version`. Nextcloud 35 derives the JavaScript version hash from installed app versions; replacing files or changing only `max-version` does not reliably refresh that cache key. Fresh share HTML must reference `injector.js?v=…` with a changed hash. Already open tabs need a page reload. No cloud-specific script-loading override is required.
 
 ### App does not appear
 

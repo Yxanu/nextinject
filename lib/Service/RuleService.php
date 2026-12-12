@@ -181,6 +181,7 @@ class RuleService {
 			if ($matcherValue === '') {
 				continue;
 			}
+			$matcherType = ($rule['matcher']['type'] ?? null) === 'tag' ? 'tag' : 'substring';
 
 			$id = $this->sanitizeIdentifier((string)($rule['id'] ?? ''));
 			if ($id === '') {
@@ -204,13 +205,13 @@ class RuleService {
 				'enabled' => (bool)($rule['enabled'] ?? true),
 				'label' => $this->sanitizeText((string)($rule['label'] ?? $presets[$preset]['label'] ?? 'Regel'), 100),
 				'matcher' => [
-					'type' => 'substring',
+					'type' => $matcherType,
 					'value' => $matcherValue,
 					'caseSensitive' => (bool)($rule['matcher']['caseSensitive'] ?? $rule['caseSensitive'] ?? true),
 				],
 				'surfaces' => $surfaces,
 				'badgePreset' => $preset,
-				'headerAction' => $this->sanitizeHeaderAction(is_array($rule['headerAction'] ?? null) ? $rule['headerAction'] : []),
+				'headerAction' => $matcherType === 'tag' ? null : $this->sanitizeHeaderAction(is_array($rule['headerAction'] ?? null) ? $rule['headerAction'] : []),
 				'description' => $this->sanitizeText((string)($rule['description'] ?? $presets[$preset]['description'] ?? ''), 180),
 				'priority' => max(0, min(999, (int)($rule['priority'] ?? ($presets[$preset]['defaultPriority'] ?? 100)))),
 			];

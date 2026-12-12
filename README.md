@@ -2,17 +2,18 @@
 
 [English version](README.en.md)
 
-NextInject ist eine kleine systemweite Nextcloud-App für NC31 bis NC35. Sie markiert Dateien und Public Shares anhand definierter Namensmuster mit typisierten Badges und kann passende Public-Share-Header-Aktionen einblenden.
+NextInject ist eine kleine systemweite Nextcloud-App für NC31 bis NC35. Sie zeigt Badges anhand von Dateinamen oder Nextcloud-Schlagwörtern. Namensregeln können auch Aktionen in öffentlichen Freigaben anzeigen.
 
 Die Konfiguration ist admin-only, systemweit und ohne freies HTML. Regeln werden zentral in der Nextcloud-Administration gepflegt.
 
 ## Funktionen
 
 - substring-basierte Regeln für Dateinamen, Share-Titel und Public-Share-Kontext
+- Badges für native Nextcloud-Schlagwörter
 - Badge-Presets für `_AN`, `_RE`, `_LI` und weitere Marker
 - optionale Public-Share-Header-Aktionen, z. B. `Angebot bestätigen`
 - Import und Export der Regeln als JSON
-- eigene Admin-Seite unter `Einstellungen -> Verwaltung -> NextInject`
+- aufklappbare Schlagwort- und Dateinamenregeln unter `Einstellungen -> Verwaltung -> NextInject`
 - Legacy-Migration aus `nextinject.admin_targets`, `elementinjector.admin_targets` und alten User-Settings
 - Theme-Kompatibilität für bestehende Public-Share-Styles wie `cta_AN`, `AN_open` und `gimmick_active`
 
@@ -26,7 +27,7 @@ Die Konfiguration ist admin-only, systemweit und ohne freies HTML. Regeln werden
 
 ## Installation
 
-1. Repository nach `apps/nextinject` kopieren.
+1. Das Installationspaket aus dem [aktuellen GitHub-Release](https://github.com/Yxanu/nextinject/releases/latest) in den Nextcloud-App-Ordner entpacken.
 2. Besitzer und Berechtigungen passend für den Webserver setzen.
 3. App aktivieren oder aktualisieren:
 
@@ -56,7 +57,7 @@ Unterstützte Platzhalter in `headerAction.url`:
 - `{contextLabel}`
 - `{fileName}`
 
-Beispielregel:
+Dateinamenregel mit optionaler Aktion:
 
 ```json
 {
@@ -80,6 +81,24 @@ Beispielregel:
   "priority": 300
 }
 ```
+
+Schlagwortregel für ein Badge:
+
+```json
+{
+  "id": "review-tag",
+  "enabled": true,
+  "label": "Zu prüfen",
+  "matcher": { "type": "tag", "value": "Zu prüfen", "caseSensitive": true },
+  "surfaces": ["files", "public"],
+  "badgePreset": "hinweis",
+  "priority": 150
+}
+```
+
+Lege das gewünschte Schlagwort in Nextcloud an und weise es der Datei zu. Die Regel vergleicht den vollständigen Schlagwortnamen. Pro Datei gewinnt die passende Regel mit der höchsten Priorität. Public-Share-Aktionen werden weiterhin anhand von Namensregeln gewählt.
+
+NextInject liest die Schlagwörter der geöffneten Dateiliste über WebDAV. In öffentlichen Freigaben erscheint ein Schlagwort-Badge, wenn Nextcloud das Schlagwort über den Freigabezugriff für diese Datei liefert. Auch ohne Schlagwortdaten bleiben Dateinamenregeln verfügbar. Nach einer Änderung der Schlagwörter kannst du die Dateiliste neu laden.
 
 ## API
 
@@ -172,7 +191,7 @@ Der Generator benötigt keine zusätzlichen Pakete und schreibt nach `dist/site/
 ### App-Entwicklung
 
 ```bash
-npm install
+npm ci --legacy-peer-deps
 npm run build
 npm run lint
 npm test
@@ -205,9 +224,9 @@ Ohne `PLAYWRIGHT_CHANNEL` wird Playwrights Chromium verwendet. Optional speicher
 - Prüfen, ob Share-Titel, Ordnerpfad oder Dateiname den Marker enthält.
 - Bei Theme-Styles prüfen, ob `cta_AN`, `AN_open` und `gimmick_active` erwartet werden.
 
-### Update auf 2.1.8 und Browser-Cache
+### App-Update und Browser-Cache
 
-Nach dem Austausch der App-Dateien `php occ upgrade` als Webserver-Benutzer ausführen und mit `php occ config:app:get nextinject installed_version` die Version `2.1.8` prüfen. Nextcloud 35 bildet den JavaScript-Versionshash aus den installierten App-Versionen; nur die Dateien oder `max-version` auszutauschen aktualisiert diesen Cache-Schlüssel nicht zuverlässig. Eine frisch geladene Share-Seite muss `injector.js?v=…` mit verändertem Hash referenzieren. Bereits offene Tabs benötigen einen Seiten-Reload. Es ist keine zusätzliche Cloud-spezifische Änderung an der Script-Einbindung nötig.
+Nach dem Austausch der App-Dateien `php occ upgrade` als Webserver-Benutzer ausführen und mit `php occ config:app:get nextinject installed_version` die installierte App-Version prüfen. Nextcloud 35 bildet den JavaScript-Versionshash aus den installierten App-Versionen; nur die Dateien oder `max-version` auszutauschen aktualisiert diesen Cache-Schlüssel nicht zuverlässig. Eine frisch geladene Share-Seite muss `injector.js?v=…` mit verändertem Hash referenzieren. Bereits offene Tabs benötigen einen Seiten-Reload. Es ist keine zusätzliche Cloud-spezifische Änderung an der Script-Einbindung nötig.
 
 ### App erscheint nicht
 

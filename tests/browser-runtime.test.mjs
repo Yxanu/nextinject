@@ -33,6 +33,21 @@ const modernRow = (name, metadata = true) => `<tr class="files-list__row" ${meta
 const themeRow = (name, index) => `<div class="theme-row" data-nextinject-file-name="${name}" data-index="${index}">
   <button type="button">${name}</button><span data-nextinject-badge-host></span></div>`;
 
+const publicTagDirectory = '/public.php/dav/files/FIXTURE/Review%20%26%20QA/';
+const privateTagDirectory = '/remote.php/dav/files/fixture-user/Review%20%26%20QA/';
+const tagDirectories = [publicTagDirectory, privateTagDirectory];
+const davResponse = (href, id, properties, status = 200) => `<d:response><d:href>${href}</d:href>
+  <d:propstat><d:prop><oc:fileid>${id}</oc:fileid>${properties}</d:prop>
+  <d:status>HTTP/1.1 ${status} Test</d:status></d:propstat></d:response>`;
+const tag = '<nc:system-tags><nc:system-tag>Needs review</nc:system-tag></nc:system-tags>';
+const tagRule = {
+  id: 'review-tag', priority: 500, enabled: true, surfaces: ['files', 'public'],
+  matcher: { type: 'tag', value: 'Needs review', caseSensitive: true },
+  badge: { key: 'hinweis', className: 'nextinject-badge--hinweis', text: 'Needs review', icon: 'HI' },
+  // Even an inconsistent config payload must never turn a file tag into a public action.
+  headerAction: { enabled: true, label: 'Invalid action for tag', url: 'https://example.invalid/tag' },
+};
+
 function fixture(url) {
   const share = url.searchParams.get('share') || 'Projekt';
   const theme = url.searchParams.has('theme');
@@ -47,6 +62,8 @@ function fixture(url) {
     <div id="native-header-tools"><div><button id="header-primary-action">Herunterladen</button></div><div><button id="public-page-menu">Menü</button></div></div>
   </div></header><main id="content"><h2>Dateien</h2><aside><h2>README_AN</h2>Dieses Angebot enthält _AN-Hinweise.</aside>
   <table><tbody>${modernRow('Demo_AN.pdf')}${modernRow('Demo_AN.pdf', false)}${modernRow('Demo_RE.pdf')}
+  ${url.searchParams.has('tags') ? modernRow('Briefing.pdf').replace('<tr ', '<tr data-cy-files-list-row-fileid="42" ')
+    + modernRow('Unavailable.pdf') + modernRow('100% &amp; Review.pdf') + modernRow('Nested.pdf') : ''}
   <tr data-file="Alt_RE.pdf"><td class="filename"><span class="nametext">Alt_RE.pdf</span></td></tr></tbody></table>
   ${[0, 1, 2, 3].map((i) => themeRow('Thema_AN.pdf', i)).join('')}
   <div data-nextinject-file-name="Ignored_AN.pdf"><span>Kein Host</span></div></main>
@@ -56,7 +73,7 @@ function fixture(url) {
     <button id="close">Viewer schließen</button><button id="replace">Inhalt ersetzen</button>
   </nav><div id="ProvenExpert_widgetbar_container" style="display:none">Kundenstimmen</div><output id="feedback"></output>
   <script>
-    window.OC = {generateUrl: p => p};
+    window.OC = {generateUrl: p => p, currentUser: ${JSON.stringify(authenticated ? 'fixture-user' : null)}};
     window.scanSchedules = 0;
     const originalTimeout = window.setTimeout.bind(window);
     window.setTimeout = (...args) => { window.scanSchedules++; return originalTimeout(...args); };
@@ -96,11 +113,25 @@ before(async () => {
   server = createServer((req, res) => {
     requests.push({ method: req.method, url: req.url });
     const url = new URL(req.url, 'http://localhost');
+    if (req.method === 'PROPFIND' && tagDirectories.includes(url.pathname) && req.headers.depth === '1') {
+      const directory = url.pathname;
+      res.writeHead(207, { 'Content-Type': 'application/xml' }).end(
+        `<d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns">
+          ${davResponse(directory, 99, '<d:resourcetype><d:collection/></d:resourcetype>' + tag)}
+          ${davResponse(directory + 'Briefing.pdf', 42, tag)}
+          ${davResponse(directory + 'Unavailable.pdf', 43, tag, 403)}
+          ${davResponse(directory + '100%25%20%26%20Review.pdf', 44, tag)}
+          ${davResponse(directory + 'foreign/Nested.pdf', 45, tag)}
+        </d:multistatus>`,
+      );
+      return;
+    }
     if (req.method !== 'GET') { res.writeHead(405).end(); return; }
     if (url.pathname === '/injector.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(runtime); }
     else if (url.pathname === '/style.css') { res.setHeader('Content-Type', 'text/css'); res.end(styles); }
     else if (url.pathname.includes('/api/')) {
-      const respond = () => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ rules, settings: { injectionDelay: 20 } })); };
+      const fixtureRules = req.headers.referer?.includes('tags=1') ? [tagRule, ...rules] : rules;
+      const respond = () => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ rules: fixtureRules, settings: { injectionDelay: 20 } })); };
       if (req.headers.referer?.includes('slow-config')) setTimeout(respond, 200);
       else respond();
     } else { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(fixture(url)); }
@@ -114,7 +145,8 @@ before(async () => {
 after(async () => {
   await browser?.close();
   if (server) await new Promise((done) => server.close(done));
-  assert.equal(requests.some(({ method }) => method !== 'GET'), false, 'no transaction requests');
+  assert.equal(requests.some(({ method, url }) => method !== 'GET' && !(method === 'PROPFIND' && tagDirectories.includes(url))),
+    false, 'only GET and the expected read-only DAV query');
 });
 
 async function open(t, path = '/s/FIXTURE', beforeLoad) {
@@ -153,6 +185,37 @@ async function settled(page) {
 async function screenshot(page, name) {
   if (evidenceDir) await page.screenshot({ path: resolve(evidenceDir, name), fullPage: true });
 }
+
+test('DAV assigns badges to entries in the open folder and leaves public actions to filename rules', async t => {
+  const start = requests.length;
+  const page = await open(t, '/s/FIXTURE?tags=1&dir=%2FReview%20%26%20QA');
+  await page.waitForFunction(() => document.querySelectorAll('[data-nextinject-rule="review-tag"]').length === 2);
+  const taggedRows = page.locator('tr:has([data-nextinject-rule="review-tag"])');
+  assert.deepEqual(await taggedRows.evaluateAll(rows => rows.map(row => row.dataset.cyFilesListRowName)),
+    ['Briefing.pdf', '100% & Review.pdf']);
+  assert.equal(await page.locator('[data-nextinject-rule="offer-pdf"]').count(), 6);
+  assert.deepEqual((await last(page)).actions, []);
+  await page.getByRole('button', { name: 'Normale Datei öffnen' }).click();
+  await page.waitForFunction(() => window.updates.at(-1).context.fileName === 'Briefing.pdf');
+  assert.deepEqual((await last(page)).actions, []);
+  await page.getByRole('button', { name: 'Angebot öffnen' }).click();
+  await active(page, 'angebot');
+  assert.equal((await last(page)).actions.length, 1);
+  await settled(page);
+  assert.deepEqual(requests.slice(start).filter(request => request.method === 'PROPFIND'),
+    [{ url: publicTagDirectory, method: 'PROPFIND' }]);
+});
+
+test('authenticated tag rules use the signed-in user DAV directory', async t => {
+  const start = requests.length;
+  const page = await open(t, '/apps/files/files?tags=1&dir=%2FReview%20%26%20QA');
+  await page.waitForFunction(() => document.querySelectorAll('[data-nextinject-rule="review-tag"]').length === 2);
+  assert.equal((await last(page)).surface, 'files');
+  assert.deepEqual((await last(page)).actions, []);
+  await settled(page);
+  assert.deepEqual(requests.slice(start).filter(request => request.method === 'PROPFIND'),
+    [{ url: privateTagDirectory, method: 'PROPFIND' }]);
+});
 
 test('NC35 BUTTON names, split extension, duplicate names, legacy and all four explicit hosts share rule priorities', async t => {
   const page = await open(t);

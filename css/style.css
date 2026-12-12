@@ -56,6 +56,32 @@ body#body-public .nextinject-badge__icon {
 	font-size: 14px;
 }
 
+/* Keep the document marker alongside the file type and size in TOSA Studio. */
+#body-public.tosa-studio .files-list__row-name-link:has(> .studio-file-meta + .nextinject-badge) {
+	display: grid !important;
+	grid-template-columns: max-content minmax(0, 1fr);
+	justify-content: stretch;
+	align-content: center;
+	column-gap: 10px;
+}
+
+#body-public.tosa-studio .files-list__row-name-link:has(> .studio-file-meta + .nextinject-badge) > .files-list__row-name-text {
+	grid-column: 1 / -1;
+}
+
+#body-public.tosa-studio .studio-file-meta + .nextinject-badge {
+	justify-self: start;
+	font: 650 11px/1.1 var(--tosa-font-ui, system-ui);
+	padding: 3px 8px 3px 4px;
+	gap: 5px;
+}
+
+#body-public.tosa-studio .studio-file-meta + .nextinject-badge .nextinject-badge__icon {
+	width: 18px;
+	height: 18px;
+	font-size: 9px;
+}
+
 .nextinject-badge--angebot {
 	background: #e8f1ff;
 	color: #1558b0;

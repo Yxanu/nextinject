@@ -48,6 +48,7 @@
 			this.forceUpdate = false;
 			this.originalWidgetDisplay = null;
 			this.instanceId = `nextinject-${Date.now()}`;
+			this.tagListing = null;
 		}
 
 		log(...args) {
@@ -102,6 +103,10 @@
 			window.addEventListener('hashchange', navigate);
 			window.addEventListener('popstate', navigate);
 			window.addEventListener('load', () => this.scheduleScan());
+			window.addEventListener('focus', () => {
+				if (this.tagListing) this.tagListing.fetchedAt = 0;
+				this.scheduleScan();
+			});
 		}
 
 		setupContextListener() {
@@ -136,7 +141,8 @@
 			this.observer.observe(target, {
 				childList: true, subtree: true, characterData: true, attributes: true,
 				attributeFilter: ['data-nextinject-file-name', 'data-nextinject-badge-host',
-					'data-cy-files-list-row-name', 'data-file', 'content', 'class', 'style', 'hidden', 'aria-hidden'],
+				'data-cy-files-list-row-name', 'data-cy-files-list-row-fileid', 'data-fileid', 'data-file',
+				'content', 'class', 'style', 'hidden', 'aria-hidden'],
 			});
 		}
 
@@ -146,7 +152,8 @@
 			}
 			if (mutation.type === 'attributes') {
 				// Ignore our own body/header classes and unrelated theme animations.
-				return ['data-nextinject-file-name', 'data-nextinject-badge-host', 'data-cy-files-list-row-name', 'data-file'].includes(mutation.attributeName)
+			return ['data-nextinject-file-name', 'data-nextinject-badge-host', 'data-cy-files-list-row-name',
+				'data-cy-files-list-row-fileid', 'data-fileid', 'data-file'].includes(mutation.attributeName)
 					|| Boolean(mutation.target.matches?.('#viewer, #viewer .modal-wrapper, meta[property="og:title"]'));
 			}
 			if (mutation.type === 'characterData') {
@@ -337,10 +344,12 @@ body#body-public a.cta_RE.box > span {
 			const badges = new Set();
 			const hosts = new Set();
 			const matches = [];
+			const tags = fileTargets.length && applicableRules.some((rule) => rule.matcher?.type === 'tag')
+				? this.getDirectoryTags() : null;
 
 			if (this.surface === 'files' || this.surface === 'public') {
 				fileTargets.forEach((target) => {
-					const matchingRule = applicableRules.find((rule) => this.matches(target.name, rule.matcher));
+					const matchingRule = applicableRules.find((rule) => this.fileMatchesRule(target, rule.matcher, tags));
 					if (matchingRule) {
 						const result = this.injectBadge(target, matchingRule);
 						if (result) {
@@ -578,7 +587,104 @@ body#body-public a.cta_RE.box > span {
 		}
 
 		contextMatchesRule(context, rule) {
+			// Assignable document tags are display-only and cannot select a share action.
+			if (rule.matcher?.type === 'tag') return false;
 			return context.tokens.some((token) => this.matches(token, rule.matcher));
+		}
+
+		fileMatchesRule(target, matcher, tags) {
+			if (matcher?.type !== 'tag') return this.matches(target.name, matcher);
+			if (typeof matcher.value !== 'string' || matcher.value === '') return false;
+			const fileId = target.row.getAttribute('data-cy-files-list-row-fileid')
+				|| target.row.getAttribute('data-fileid');
+			const names = (fileId ? tags?.byId.get(fileId) : tags?.byName.get(target.name)) || [];
+			const normalize = (value) => matcher.caseSensitive ? value : value.toLowerCase();
+			return names.some((name) => normalize(name) === normalize(matcher.value));
+		}
+
+		getTagListingUrl() {
+			const webroot = OC.webroot || '';
+			const path = window.location.pathname.slice(webroot.length);
+			const directory = new URLSearchParams(window.location.search).get('dir') || '/';
+			const segments = directory.split('/').filter(Boolean);
+			if (segments.some((part) => part === '.' || part === '..')) return null;
+			const suffix = segments.length ? segments.map(encodeURIComponent).join('/') + '/' : '';
+			if (this.surface === 'public') {
+				const match = path.match(/^\/(?:index\.php\/)?s\/([a-zA-Z0-9]+)\/?$/);
+				if (!match) return null;
+				return `${webroot}/public.php/dav/files/${match[1]}/${suffix}`;
+			}
+			if (!/^\/(?:index\.php\/)?apps\/files(?:\/files(?:\/\d+)?)?\/?$/.test(path) || !OC.currentUser) return null;
+			return `${webroot}/remote.php/dav/files/${encodeURIComponent(OC.currentUser)}/${suffix}`;
+		}
+
+		getDirectoryTags() {
+			const url = this.getTagListingUrl();
+			if (!url) return null;
+			if (this.tagListing?.url !== url) this.tagListing = { url, tags: null, pending: false, fetchedAt: 0 };
+			const listing = this.tagListing;
+			if (!listing.pending && Date.now() - listing.fetchedAt > 15000) {
+				listing.pending = true;
+				this.loadDirectoryTags(listing);
+			}
+			return listing.tags;
+		}
+
+		async loadDirectoryTags(listing) {
+			try {
+				// Nextcloud's DAV endpoint applies native directory, share and password permissions.
+				const response = await fetch(listing.url, {
+					method: 'PROPFIND',
+					credentials: 'same-origin',
+					cache: 'no-store',
+					headers: { Depth: '1', 'Content-Type': 'application/xml', 'X-Requested-With': 'XMLHttpRequest' },
+					body: '<d:propfind xmlns:d="DAV:" xmlns:nc="http://nextcloud.org/ns" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/><nc:system-tags/><d:resourcetype/></d:prop></d:propfind>',
+				});
+				listing.tags = response.status === 207 ? this.parseTagListing(await response.text(), listing.url) : null;
+			} catch (error) {
+				listing.tags = null;
+				this.log('Could not read document tags', error);
+			} finally {
+				listing.pending = false;
+				listing.fetchedAt = Date.now();
+				if (this.tagListing === listing) this.scheduleScan();
+			}
+		}
+
+		parseTagListing(xml, listingUrl) {
+			const doc = new DOMParser().parseFromString(xml, 'application/xml');
+			const byId = new Map();
+			const byName = new Map();
+			const owncloud = 'http://owncloud.org/ns';
+			const nextcloud = 'http://nextcloud.org/ns';
+			const root = new URL(listingUrl, window.location.origin);
+			const rootPath = decodeURIComponent(root.pathname).replace(/\/$/, '');
+			for (const row of doc.getElementsByTagNameNS('DAV:', 'response')) {
+				const href = row.getElementsByTagNameNS('DAV:', 'href')[0]?.textContent;
+				if (!href) continue;
+				let path;
+				try {
+					const entry = new URL(href, root);
+					if (entry.origin !== root.origin) continue;
+					path = decodeURIComponent(entry.pathname).replace(/\/$/, '');
+				} catch {
+					continue;
+				}
+				const isRoot = path === rootPath;
+				const name = path.slice(rootPath.length + 1);
+				if (!isRoot && (!path.startsWith(rootPath + '/') || !name || name.includes('/'))) continue;
+
+				const properties = Array.from(row.getElementsByTagNameNS('DAV:', 'propstat'))
+					.filter((stat) => /^HTTP\/\S+ 200\b/.test(stat.getElementsByTagNameNS('DAV:', 'status')[0]?.textContent?.trim() || ''));
+				if (isRoot && properties.some((prop) => prop.getElementsByTagNameNS('DAV:', 'collection').length)) continue;
+				const tags = properties.flatMap((prop) =>
+					Array.from(prop.getElementsByTagNameNS(nextcloud, 'system-tag'), (tag) => tag.textContent));
+				if (!tags.length) continue;
+				const fileId = properties.map((prop) => prop.getElementsByTagNameNS(owncloud, 'fileid')[0]?.textContent).find(Boolean);
+				if (fileId) byId.set(fileId, tags);
+				if (!isRoot) byName.set(name, tags);
+			}
+			return { byId, byName };
 		}
 
 		matches(value, matcher) {
@@ -635,6 +741,8 @@ body#body-public a.cta_RE.box > span {
 
 		resolveBadgeHost(node) {
 			const modernRow = node.closest?.('.files-list__row, [data-cy-files-list-row]');
+			const studioMeta = modernRow?.querySelector('.studio-file-meta');
+			if (studioMeta) return studioMeta;
 			const modernNameText = modernRow?.querySelector?.('.files-list__row-name-text');
 			if (modernNameText) {
 				const extension = modernRow.querySelector('.files-list__row-name-extension');

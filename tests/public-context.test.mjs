@@ -104,3 +104,16 @@ test('file names in action links are encoded, not inserted as additional query p
 test('authenticated file-list labels are unaffected by public metadata', () => {
   assert.equal(fixture({ surface: 'files', shareName: 'Ignore_AN', ogTitle: 'Ignore_RE', headerName: 'Dateien' }).runtime.getContextLabel(), 'Dateien');
 });
+
+test('document tags match the actual file and never activate public actions', () => {
+  const runtime = fixture({ shareName: 'Angebot' }).runtime;
+  const matcher = { type: 'tag', value: 'Angebot', caseSensitive: false };
+  const file = (id) => ({ name: 'Angebot.pdf', row: { getAttribute: () => id } });
+  const tags = { byId: new Map([['1', ['angebot']], ['2', ['Angebotsentwurf']]]),
+    byName: new Map([['Angebot.pdf', ['Angebot']]]) };
+  assert.equal(runtime.fileMatchesRule(file('1'), matcher, tags), true);
+  assert.equal(runtime.fileMatchesRule(file('2'), matcher, tags), false);
+  assert.equal(runtime.fileMatchesRule(file('3'), matcher, tags), false);
+  assert.equal(runtime.fileMatchesRule(file(null), matcher, tags), true);
+  assert.equal(runtime.contextMatchesRule({ tokens: ['Angebot'] }, { matcher }), false);
+});
